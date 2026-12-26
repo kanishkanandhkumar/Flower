@@ -2,19 +2,48 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Dewlit Rose Bush — WebGL</title>
+<meta name="description" content="Interactive 3D WebGL dewlit rose bush with drifting firefly bokeh, wind gusts, and custom color palettes.">
+<meta property="og:title" content="Dewlit Rose Bush — WebGL">
+<meta property="og:description" content="Interactive 3D WebGL dewlit rose bush with drifting firefly bokeh, wind gusts, and custom color palettes.">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#020403">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23050a07'/%3E%3Ccircle cx='32' cy='28' r='14' fill='%23d10d2d'/%3E%3Ccircle cx='32' cy='26' r='8' fill='%23ff3a45'/%3E%3Cpath d='M32 42v14M32 48c-8 0-12-6-12-6s6-2 12 4M32 50c8 0 12-6 12-6s-6-2-12 4' stroke='%232e7d32' stroke-width='3' stroke-linecap='round' fill='none'/%3E%3C/svg%3E">
 <style>
-  html,body{margin:0;height:100%;background:#020403;overflow:hidden;color:#888;font-family:sans-serif}
-  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
-  #err{position:fixed;inset:0;display:none;align-items:center;justify-content:center}
-  #hint{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);font-size:12px;letter-spacing:.06em;color:rgba(255,235,238,.42);pointer-events:none;transition:opacity 1.2s}
+  html,body{margin:0;height:100%;background:#020403;overflow:hidden;color:#e8dede;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;touch-action:none}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:grab}
+  canvas:active{cursor:grabbing}
+  #err,noscript{position:fixed;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;background:#020403;color:#cbbbbb;z-index:20}
+  #hint{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);font-size:12px;letter-spacing:.05em;color:rgba(255,235,238,.5);pointer-events:none;transition:opacity 1.2s;white-space:nowrap}
+  #hud{position:fixed;top:14px;right:14px;display:flex;flex-direction:column;align-items:flex-end;gap:8px;z-index:10}
+  #hud-toggle{background:rgba(12,20,16,.65);color:rgba(255,235,238,.85);border:1px solid rgba(255,235,238,.18);border-radius:999px;padding:6px 12px;font-size:12px;letter-spacing:.04em;cursor:pointer;backdrop-filter:blur(8px)}
+  #hud-toggle:hover{background:rgba(24,38,30,.85)}
+  #hud-panel{display:none;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:340px;background:rgba(10,16,13,.75);border:1px solid rgba(255,235,238,.15);border-radius:12px;padding:8px;backdrop-filter:blur(10px)}
+  #hud-panel.open{display:flex}
+  .btn{background:rgba(255,255,255,.07);color:#f3e9e9;border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;transition:background .15s}
+  .btn:hover{background:rgba(255,255,255,.16)}
+  .btn.active{background:rgba(220,40,70,.35);border-color:rgba(255,100,120,.55)}
 </style>
 </head>
 <body>
 <canvas id="gl"></canvas>
 <div id="err">WebGL is unavailable on this device.</div>
-<div id="hint">Press R to regrow · Space to pause</div>
+<noscript style="display:flex">Please enable JavaScript to view the Dewlit Rose Bush WebGL scene.</noscript>
+<div id="hud">
+  <button id="hud-toggle" type="button" aria-expanded="false">Controls</button>
+  <div id="hud-panel">
+    <button class="btn" id="btn-regrow" type="button">Regrow (R)</button>
+    <button class="btn" id="btn-pause" type="button">Pause (Space)</button>
+    <button class="btn" id="btn-save" type="button">Save PNG</button>
+    <button class="btn" data-palette="crimson" type="button">Crimson</button>
+    <button class="btn" data-palette="blush" type="button">Blush</button>
+    <button class="btn" data-palette="violet" type="button">Violet</button>
+    <button class="btn" data-palette="gold" type="button">Gold</button>
+  </div>
+</div>
+<div id="hint">Drag to orbit · Scroll to zoom · Click for breeze · R to regrow · Space to pause</div>
 <script>
 const TAU = Math.PI * 2;
 const cv = document.getElementById('gl');
@@ -25,10 +54,49 @@ if (!gl) {
   throw new Error('WebGL unavailable');
 }
 
+// URL parameters: ?seed=20261217&palette=crimson&grown=1
+const params = new URLSearchParams(location.search);
+const INITIAL_SEED = parseInt(params.get('seed'), 10) || 20261217;
+const START_GROWN = params.get('grown') === '1';
+const REDUCED_MOTION = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const PALETTES = {
+  crimson: {
+    roseShadow:  [0.14, 0.004, 0.015],
+    roseDeep:    [0.48, 0.012, 0.04],
+    roseVelvet:  [0.82, 0.035, 0.09],
+    roseScarlet: [0.98, 0.14,  0.16],
+    roseRim:     [1.00, 0.36,  0.34],
+  },
+  blush: {
+    roseShadow:  [0.18, 0.03,  0.07],
+    roseDeep:    [0.58, 0.14,  0.26],
+    roseVelvet:  [0.92, 0.38,  0.52],
+    roseScarlet: [1.00, 0.62,  0.70],
+    roseRim:     [1.00, 0.86,  0.88],
+  },
+  violet: {
+    roseShadow:  [0.06, 0.01,  0.12],
+    roseDeep:    [0.24, 0.05,  0.42],
+    roseVelvet:  [0.54, 0.16,  0.78],
+    roseScarlet: [0.76, 0.36,  0.96],
+    roseRim:     [0.90, 0.68,  1.00],
+  },
+  gold: {
+    roseShadow:  [0.16, 0.07,  0.01],
+    roseDeep:    [0.48, 0.24,  0.02],
+    roseVelvet:  [0.88, 0.56,  0.08],
+    roseScarlet: [1.00, 0.78,  0.24],
+    roseRim:     [1.00, 0.94,  0.64],
+  }
+};
+
+let currentPalette = PALETTES[params.get('palette')] ? params.get('palette') : 'crimson';
 const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) || Math.min(innerWidth, innerHeight) < 600;
 const DENSITY = isMobile ? 0.56 : 1.0;
 
-let _s = 20261217;
+let _s = INITIAL_SEED;
+function resetSeed() { _s = INITIAL_SEED >>> 0; }
 function rand() { _s = (_s * 1664525 + 1013904223) >>> 0; return _s / 4294967296; }
 const rnd = (a, b) => a + rand() * (b - a);
 const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
@@ -38,8 +106,6 @@ const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const LIGHT = norm([0.35, 0.78, 0.52]);
 
-// 16 floats per vertex (64 bytes):
-// aPos(3), aCol(3), aVec(3), aOrigin(3), aSF(2: seed, flag), aGrow(2: start, end)
 const STRIDE_FLOATS = 16;
 const STRIDE_BYTES = STRIDE_FLOATS * 4;
 
@@ -49,6 +115,7 @@ function makeStream(maxVerts) {
   return {
     data,
     get count() { return (idx / STRIDE_FLOATS) | 0; },
+    reset() { idx = 0; },
     put(p, c, v, orig, seed, flag, gStart, gEnd) {
       if (idx + STRIDE_FLOATS > data.length) return;
       data[idx++] = p[0]; data[idx++] = p[1]; data[idx++] = p[2];
@@ -62,27 +129,26 @@ function makeStream(maxVerts) {
   };
 }
 
-const SOLID_PTS = makeStream(260000); // Crimson rose petals, dark green leaves & stems
-const DEW_PTS   = makeStream(22000);  // Glistening dew droplets & floating light motes
-const LINES     = makeStream(32000);  // Leaf veins, thorns & delicate stem filaments
+const SOLID_PTS = makeStream(260000);
+const DEW_PTS   = makeStream(22000);
+const LINES     = makeStream(32000);
 
 const ROOT = [0.0, -2.15, -0.1];
 
-const PAL = {
-  roseShadow:   [0.14, 0.004, 0.015],
-  roseDeep:     [0.48, 0.012, 0.04],
-  roseVelvet:   [0.82, 0.035, 0.09],
-  roseScarlet:  [0.98, 0.14,  0.16],
-  roseRim:      [1.00, 0.36,  0.34],
-  leafDark:     [0.03, 0.11,  0.04],
-  leafMid:      [0.08, 0.28,  0.09],
-  leafSunlit:   [0.28, 0.56,  0.16],
-  leafRimGold:  [0.62, 0.78,  0.28],
-  stemDark:     [0.07, 0.14,  0.05],
-  dewWhite:     [1.00, 0.99,  0.96],
-  moteGold:     [1.00, 0.82,  0.42],
-  moteSilver:   [0.78, 0.92,  1.00],
+const BASE_PAL = {
+  leafDark:    [0.03, 0.11, 0.04],
+  leafMid:     [0.08, 0.28, 0.09],
+  leafSunlit:  [0.28, 0.56, 0.16],
+  leafRimGold: [0.62, 0.78, 0.28],
+  stemDark:    [0.07, 0.14, 0.05],
+  dewWhite:    [1.00, 0.99, 0.96],
+  moteGold:    [1.00, 0.82, 0.42],
+  moteSilver:  [0.78, 0.92, 1.00],
 };
+
+function getPal() {
+  return Object.assign({}, BASE_PAL, PALETTES[currentPalette]);
+}
 
 function frame(center, axis) {
   const Z = norm(axis);
@@ -94,14 +160,13 @@ function frame(center, axis) {
   };
 }
 
-// High-center spiral velvet rose bloom
-function addRose(center, axis, scale, depthFade, gBase) {
+function addRose(PAL, center, axis, scale, depthFade, gBase) {
   const fr = frame(center, axis);
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
   const petalCount = isMobile ? 26 : 34;
 
   for (let p = 0; p < petalCount; p++) {
-    const t = p / (petalCount - 1); // 0 = tight spiral center, 1 = broad outer recurved petals
+    const t = p / (petalCount - 1);
     const az = p * goldenAngle + rnd(-0.12, 0.12);
     const ca = Math.cos(az), sa = Math.sin(az);
 
@@ -110,7 +175,6 @@ function addRose(center, axis, scale, depthFade, gBase) {
     const L = (0.34 + 0.68 * Math.pow(t, 0.72)) * scale;
     const W = L * (0.68 + 0.28 * t);
 
-    // Inner petals stand upright in a tight spiral cone; outer petals flare and curl back
     const phi0 = 0.15 + 0.88 * Math.pow(t, 0.9);
     const phi1 = 0.35 + 1.05 * Math.pow(t, 1.15);
     const cup = 0.34 * (1.0 - 0.35 * t);
@@ -125,13 +189,11 @@ function addRose(center, axis, scale, depthFade, gBase) {
       const v = rnd(-1, 1);
       const av = Math.abs(v);
 
-      // Broad heart-rounded rose petal silhouette
       const width = W * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.68)), 0.56) * (1.0 + 0.18 * u);
       const phi = phi0 + phi1 * u;
       const radMid = rBase + L * u * Math.sin(phi0 + phi1 * 0.5 * u);
       const zMid = zBase + L * u * Math.cos(phi0 + phi1 * 0.5 * u);
 
-      // Cupped hollow + outward recurve along upper lip
       const recurve = curlBack * smooth(0.62, 1.0, u) * (0.3 + 0.7 * av);
       const nOff = -cup * width * (1.0 - v * v) + recurve;
       const nr = -Math.cos(phi), nz = Math.sin(phi);
@@ -144,34 +206,33 @@ function addRose(center, axis, scale, depthFade, gBase) {
       const ly = sa * rad + ca * tang;
       const P = fr.pt([lx, ly, zloc]);
 
-      // Approximate surface normal for rich chiaroscuro velvet shading
       const n = fr.dir(norm([ca * Math.sin(phi) - sa * v * 0.6, sa * Math.sin(phi) + ca * v * 0.6, Math.cos(phi)]));
       const diff = Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]);
 
-      // Deep maroon-black inside spiral crevices -> rich crimson -> backlit scarlet rim
       const crevice = smooth(0.0, 0.75, u) * (0.35 + 0.65 * t);
       let col = mix3(PAL.roseShadow, PAL.roseDeep, crevice);
       col = mix3(col, PAL.roseVelvet, smooth(0.25, 0.85, u) * (0.45 + 0.55 * diff));
       col = mix3(col, PAL.roseScarlet, diff * smooth(0.35, 0.95, u) * 0.72);
 
-      // Glowing backlit upper petal edge
       const rim = smooth(0.82, 1.0, u) * (0.45 + 0.55 * diff) + smooth(0.84, 1.0, av) * smooth(0.5, 1.0, u) * 0.5;
       col = mix3(col, PAL.roseRim, clamp(rim, 0, 1) * 0.55);
 
       const sh = (0.42 + 0.72 * diff) * depthFade * rnd(0.88, 1.12);
-      SOLID_PTS.put(P, col.map(x => Math.min(1, x * sh)), [0, 0, 0], center, rand(), 0, gStart, gEnd);
+      col[0] = Math.min(1, col[0] * sh);
+      col[1] = Math.min(1, col[1] * sh);
+      col[2] = Math.min(1, col[2] * sh);
+      SOLID_PTS.put(P, col, [0, 0, 0], center, rand(), 0, gStart, gEnd);
 
-      // Occasional tiny dewdrop glistening on outer rose petals
       if (t > 0.55 && u > 0.45 && rand() < 0.0045) {
         const dewCol = mix3(PAL.dewWhite, PAL.roseRim, 0.25);
-        DEW_PTS.put(P, dewCol.map(x => x * depthFade), [0, 0, 0], center, rand(), 1.0, gStart + 0.08, gEnd + 0.08);
+        dewCol[0] *= depthFade; dewCol[1] *= depthFade; dewCol[2] *= depthFade;
+        DEW_PTS.put(P, dewCol, [0, 0, 0], center, rand(), 1.0, gStart + 0.08, gEnd + 0.08);
       }
     }
   }
 }
 
-// Serrated ovate rose leaflet with central vein & glistening dew droplets
-function addRoseLeaflet(origin, axis, az, L, depthFade, gBase) {
+function addRoseLeaflet(PAL, origin, axis, az, L, depthFade, gBase) {
   const fr = frame(origin, axis);
   const ca = Math.cos(az), sa = Math.sin(az);
   const W = L * 0.46;
@@ -183,7 +244,6 @@ function addRoseLeaflet(origin, axis, az, L, depthFade, gBase) {
     const v = rnd(-1, 1);
     const av = Math.abs(v);
 
-    // Ovate pointed rose leaf with fine serrated margin teeth
     const serration = 1.0 + 0.055 * Math.sin(u * 42.0) * smooth(0.15, 0.92, u);
     const width = W * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.72)), 0.65) * serration;
     const arch = -0.18 * L * u * u + 0.04 * L * (1.0 - v * v);
@@ -195,71 +255,80 @@ function addRoseLeaflet(origin, axis, az, L, depthFade, gBase) {
     const n = fr.dir(norm([-ca * 0.25, -sa * 0.25, 0.95]));
     const diff = Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]);
 
-    // Deep glossy forest green with sunlit chartreuse-gold rim & midrib
     let col = mix3(PAL.leafDark, PAL.leafMid, (0.25 + 0.75 * diff) * (0.45 + 0.55 * u));
     col = mix3(col, PAL.leafSunlit, Math.pow(diff, 1.8) * (0.35 + 0.65 * av));
     if (av < 0.05) col = mix3(col, PAL.leafSunlit, 0.45);
     if (av > 0.86 || u > 0.88) col = mix3(col, PAL.leafRimGold, diff * 0.65);
 
     const sh = (0.35 + 0.85 * diff) * depthFade * rnd(0.86, 1.14);
-    SOLID_PTS.put(P, col.map(x => Math.min(1, x * sh)), [0, 0, 0], origin, rand(), 0, gBase + u * 0.08, gEnd);
+    col[0] = Math.min(1, col[0] * sh);
+    col[1] = Math.min(1, col[1] * sh);
+    col[2] = Math.min(1, col[2] * sh);
+    SOLID_PTS.put(P, col, [0, 0, 0], origin, rand(), 0, gBase + u * 0.08, gEnd);
 
-    // Glistening water/dew droplets resting on the glossy leaves
     if (u > 0.18 && u < 0.92 && av < 0.82 && rand() < 0.011) {
       const dewP = fr.pt([lx, ly, arch + 0.012]);
       const dewCol = mix3(PAL.dewWhite, PAL.moteGold, diff * 0.35);
-      DEW_PTS.put(dewP, dewCol.map(x => x * (0.65 + 0.35 * depthFade)), [0, 0, 0], origin, rand(), 1.0, gBase + 0.10, gEnd + 0.06);
+      const ds = 0.65 + 0.35 * depthFade;
+      dewCol[0] *= ds; dewCol[1] *= ds; dewCol[2] *= ds;
+      DEW_PTS.put(dewP, dewCol, [0, 0, 0], origin, rand(), 1.0, gBase + 0.10, gEnd + 0.06);
     }
   }
 
-  // Central leaf midrib line
   const tipP = fr.pt([ca * L * 0.96, sa * L * 0.96, -0.17 * L]);
   const vec = [tipP[0] - origin[0], tipP[1] - origin[1], tipP[2] - origin[2]];
   const seed = rand();
-  LINES.put(origin, PAL.leafMid.map(x => x * depthFade), vec, origin, seed, 0, gBase, gEnd);
-  LINES.put(origin, PAL.leafSunlit.map(x => x * depthFade), vec, origin, seed, 1, gBase, gEnd);
+  LINES.put(origin, [PAL.leafMid[0] * depthFade, PAL.leafMid[1] * depthFade, PAL.leafMid[2] * depthFade], vec, origin, seed, 0, gBase, gEnd);
+  LINES.put(origin, [PAL.leafSunlit[0] * depthFade, PAL.leafSunlit[1] * depthFade, PAL.leafSunlit[2] * depthFade], vec, origin, seed, 1, gBase, gEnd);
 }
 
-// Compound 3-leaflet rose sprig
-function addRoseSprig(origin, axis, baseAz, scale, depthFade, gBase) {
-  addRoseLeaflet(origin, axis, baseAz, scale * 0.95, depthFade, gBase);
-  addRoseLeaflet(origin, axis, baseAz + 0.72, scale * 0.68, depthFade, gBase + 0.03);
-  addRoseLeaflet(origin, axis, baseAz - 0.72, scale * 0.68, depthFade, gBase + 0.03);
+function addRoseSprig(PAL, origin, axis, baseAz, scale, depthFade, gBase) {
+  addRoseLeaflet(PAL, origin, axis, baseAz, scale * 0.95, depthFade, gBase);
+  addRoseLeaflet(PAL, origin, axis, baseAz + 0.72, scale * 0.68, depthFade, gBase + 0.03);
+  addRoseLeaflet(PAL, origin, axis, baseAz - 0.72, scale * 0.68, depthFade, gBase + 0.03);
 }
 
-// Thorny rose cane/stem
-function addStem(tipPos, ctrl, rootPos, rad, depthFade, gEndMax) {
+function addStem(PAL, tipPos, ctrl, rootPos, rad, depthFade, gEndMax) {
   const count = (3200 * DENSITY) | 0;
   for (let i = 0; i < count; i++) {
     const u = rand(), t = 1 - u, m = 1 - t, th = rnd(0, TAU);
-    const c = [0, 1, 2].map(q => m * m * tipPos[q] + 2 * m * t * ctrl[q] + t * t * rootPos[q]);
-    const n = [Math.cos(th), 0, Math.sin(th)];
-    const p = [c[0] + n[0] * rad, c[1], c[2] + n[2] * rad];
-    const diff = Math.max(0, n[0] * LIGHT[0] + Math.abs(n[2]) * LIGHT[2]);
-    const col = mix3(PAL.stemDark, PAL.leafSunlit, diff * 0.55) .map(x => x * depthFade * rnd(0.8, 1.15));
+    const c = [
+      m * m * tipPos[0] + 2 * m * t * ctrl[0] + t * t * rootPos[0],
+      m * m * tipPos[1] + 2 * m * t * ctrl[1] + t * t * rootPos[1],
+      m * m * tipPos[2] + 2 * m * t * ctrl[2] + t * t * rootPos[2],
+    ];
+    const n0 = Math.cos(th), n2 = Math.sin(th);
+    const p = [c[0] + n0 * rad, c[1], c[2] + n2 * rad];
+    const diff = Math.max(0, n0 * LIGHT[0] + Math.abs(n2) * LIGHT[2]);
+    const col = mix3(PAL.stemDark, PAL.leafSunlit, diff * 0.55);
+    const sc = depthFade * rnd(0.8, 1.15);
+    col[0] *= sc; col[1] *= sc; col[2] *= sc;
     const gStart = u * (gEndMax - 0.14);
     SOLID_PTS.put(p, col, [0, 0, 0], c, rand(), 0, gStart, gStart + 0.14);
 
-    // Occasional curved rose thorn line along the stem
     if (i % 240 === 0 && u > 0.15 && u < 0.88) {
-      const thornDir = norm([Math.cos(th) * 1.2, -0.35, Math.sin(th) * 1.2]).map(x => x * rad * 2.6);
+      const td = norm([n0 * 1.2, -0.35, n2 * 1.2]);
+      const tr = rad * 2.6;
       const seed = rand();
-      LINES.put(p, PAL.stemDark.map(x => x * depthFade), thornDir, c, seed, 0, gStart, gStart + 0.16);
-      LINES.put(p, PAL.roseDeep.map(x => x * depthFade), thornDir, c, seed, 1, gStart, gStart + 0.16);
+      LINES.put(p, [PAL.stemDark[0] * depthFade, PAL.stemDark[1] * depthFade, PAL.stemDark[2] * depthFade], [td[0] * tr, td[1] * tr, td[2] * tr], c, seed, 0, gStart, gStart + 0.16);
+      LINES.put(p, [PAL.roseDeep[0] * depthFade, PAL.roseDeep[1] * depthFade, PAL.roseDeep[2] * depthFade], [td[0] * tr, td[1] * tr, td[2] * tr], c, seed, 1, gStart, gStart + 0.16);
     }
   }
 }
 
 function buildScene() {
-  // Lush multi-rose bush composition (foreground bright roses + deep background shadow roses)
+  resetSeed();
+  SOLID_PTS.reset();
+  DEW_PTS.reset();
+  LINES.reset();
+  const PAL = getPal();
+
   const roses = [
-    // Hero foreground & mid-ground crimson roses
     { c: [ 0.02,  0.12,  0.55], a: [ 0.08,  0.32,  0.94], s: 0.92, d: 1.00, g: 0.42 },
     { c: [-0.88, -0.25,  0.35], a: [-0.35,  0.22,  0.91], s: 0.82, d: 0.92, g: 0.36 },
     { c: [ 0.92, -0.18,  0.28], a: [ 0.38,  0.28,  0.88], s: 0.84, d: 0.94, g: 0.38 },
     { c: [-0.38,  0.95,  0.18], a: [-0.15,  0.52,  0.84], s: 0.80, d: 0.88, g: 0.48 },
     { c: [ 0.56,  0.76,  0.10], a: [ 0.28,  0.42,  0.86], s: 0.76, d: 0.84, g: 0.46 },
-    // Deeper moody background roses emerging from shadow
     { c: [-1.18,  0.55, -0.28], a: [-0.45,  0.38,  0.80], s: 0.72, d: 0.62, g: 0.40 },
     { c: [ 1.25,  0.42, -0.35], a: [ 0.50,  0.25,  0.83], s: 0.70, d: 0.58, g: 0.40 },
     { c: [-0.15, -0.88,  0.42], a: [-0.08, -0.10,  0.99], s: 0.75, d: 0.86, g: 0.30 },
@@ -269,11 +338,10 @@ function buildScene() {
 
   for (const r of roses) {
     const ctrl = [r.c[0] * 0.65, r.c[1] * 0.55 - 0.55, r.c[2] * 0.5 - 0.15];
-    addStem(r.c, ctrl, ROOT, 0.028 * r.s, r.d, r.g);
-    addRose(r.c, r.a, r.s, r.d, r.g);
+    addStem(PAL, r.c, ctrl, ROOT, 0.028 * r.s, r.d, r.g);
+    addRose(PAL, r.c, r.a, r.s, r.d, r.g);
   }
 
-  // Compound glossy green rose leaves surrounding each bloom
   const sprigs = [
     { p: [-0.35, -0.22,  0.48], a: [-0.2, 0.2, 0.95], az:  2.75, s: 0.62, d: 1.00, g: 0.28 },
     { p: [ 0.36, -0.26,  0.45], a: [ 0.2, 0.2, 0.95], az: -0.35, s: 0.60, d: 0.98, g: 0.28 },
@@ -287,22 +355,19 @@ function buildScene() {
     { p: [ 0.55, -0.58,  0.24], a: [ 0.3,-0.1, 0.94], az: -0.75, s: 0.58, d: 0.82, g: 0.20 },
   ];
   for (const sp of sprigs) {
-    addRoseSprig(sp.p, sp.a, sp.az, sp.s, sp.d, sp.g);
+    addRoseSprig(PAL, sp.p, sp.a, sp.az, sp.s, sp.d, sp.g);
   }
 
-  // Drifting golden & silver firefly bokeh motes in the night air
   const moteCount = (900 * DENSITY) | 0;
   for (let i = 0; i < moteCount; i++) {
     const p = [rnd(-2.2, 2.2), rnd(-1.6, 1.8), rnd(-0.8, 1.1)];
     const isGold = rand() < 0.62;
-    const col = isGold ? PAL.moteGold : PAL.moteSilver;
-    const brightness = rnd(0.28, 0.95);
-    DEW_PTS.put(p, col.map(x => x * brightness), [rnd(-1, 1), rnd(0.3, 1.0), rnd(-0.5, 0.5)], p, rand(), 2.0, 0.35 + rand() * 0.45, 0.95);
+    const base = isGold ? PAL.moteGold : PAL.moteSilver;
+    const br = rnd(0.28, 0.95);
+    DEW_PTS.put(p, [base[0] * br, base[1] * br, base[2] * br], [rnd(-1, 1), rnd(0.3, 1.0), rnd(-0.5, 0.5)], p, rand(), 2.0, 0.35 + rand() * 0.45, 0.95);
   }
 }
-buildScene();
 
-// --- DEEP MIDNIGHT EMERALD-BLACK VIGNETTE BACKDROP ---
 const BG_VS = `
 attribute vec2 aQuad;
 varying vec2 vUV;
@@ -315,30 +380,23 @@ const BG_FS = `
 precision mediump float;
 varying vec2 vUV;
 uniform float uGrowT;
-
 void main() {
   vec2 uv = vUV;
   vec3 voidCol = vec3(0.01, 0.018, 0.014);
   vec3 foliageTint = vec3(0.035, 0.085, 0.045);
-
-  // Subtle moonlight pool in the upper-center foliage
   float glow = smoothstep(0.95, 0.05, length((uv - vec2(0.52, 0.55)) * vec2(0.85, 1.05)));
   vec3 col = mix(voidCol, foliageTint, glow * (0.35 + 0.65 * uGrowT));
-
-  // Warm crimson & gold bokeh hints deep in the shadows
   float warmOrb = smoothstep(0.38, 0.0, length(uv - vec2(0.66, 0.54)));
   col += vec3(0.14, 0.06, 0.02) * warmOrb * uGrowT;
-
   float vig = smoothstep(1.30, 0.25, length(uv - 0.5));
   gl_FragColor = vec4(col * (0.45 + 0.55 * vig), 1.0);
 }`;
 
-// --- FOREGROUND ROSE BUSH & DEW SHADER ---
 const VS = `
 attribute vec3 aPos, aCol, aVec, aOrigin;
 attribute vec2 aSF, aGrow;
 uniform mat3 uR;
-uniform float uT, uGrowT, uF, uAsp, uPs, uAlpha, uPassMode;
+uniform float uT, uGrowT, uF, uAsp, uPs, uAlpha, uGust, uZoom;
 uniform vec3 uRoot;
 varying vec4 vC;
 varying float vSparkle;
@@ -353,10 +411,8 @@ vec3 breeze(vec3 p, float t) {
 
 void main() {
   float s = aSF.x, flag = aSF.y;
-
   float bushReach = smoothstep(0.0, 0.62, uGrowT);
   bushReach = 1.0 - pow(1.0 - bushReach, 2.2);
-
   float organG = smoothstep(aGrow.x, aGrow.y, uGrowT);
   float easeG = organG * organG * (3.0 - 2.0 * organG);
 
@@ -365,37 +421,32 @@ void main() {
   vSparkle = 0.0;
 
   if (flag > 1.5) {
-    // Floating firefly / dust motes drifting slowly through the garden
     p = aPos;
     p.y += sin(uT * 0.45 + s * 29.0) * 0.18 + mod(uT * 0.06 * aVec.y, 0.6) - 0.3;
-    p.x += cos(uT * 0.38 + s * 41.0) * 0.22;
+    p.x += cos(uT * 0.38 + s * 41.0) * 0.22 + uGust * 0.18 * sin(s * 17.0);
     p.z += sin(uT * 0.42 + s * 19.0) * 0.16;
-    sizeScale = 1.4 + 2.2 * pow(s, 3.0); // varied bokeh orb sizes
+    sizeScale = 1.4 + 2.2 * pow(s, 3.0);
     vSparkle = 0.6 + 0.4 * sin(uT * 2.2 + s * 50.0);
   } else {
     vec3 anchor = mix(uRoot, aOrigin, bushReach);
     vec3 localOffset = aPos - aOrigin;
-
-    // Rose buds & leaves unfurl outward as they grow
     vec3 budOffset = localOffset * 0.26;
     p = anchor + mix(budOffset, localOffset, easeG) * easeG;
 
-    float sway = (0.25 + 0.75 * easeG);
+    float sway = (0.25 + 0.75 * easeG) * (1.0 + uGust * 2.6);
     p += sway * 0.036 * breeze(p, uT);
     p += sway * 0.009 * breeze(p * 3.6 + 3.0, uT * 1.8);
-
-    // Leaf midrib / thorn extension
     p += flag * aVec * easeG;
 
     if (flag > 0.5 && flag < 1.5) {
-      // Dewdrop specular glint pulsing subtly in the breeze
-      sizeScale = 1.35 + 0.65 * s;
-      vSparkle = 0.75 + 0.45 * pow(max(0.0, sin(uT * 1.9 + s * 67.0)), 4.0);
+      sizeScale = 1.35 + 0.65 * s + uGust * 0.35;
+      vSparkle = 0.75 + 0.45 * pow(max(0.0, sin(uT * 1.9 + s * 67.0)), 4.0) + uGust * 0.4;
     }
   }
 
   vec3 q = uR * p;
-  float w = 5.6 - q.z;
+  float dist = 5.6 / uZoom;
+  float w = dist - q.z;
   gl_Position = vec4(q.x * uF / uAsp, (q.y + 0.08) * uF, (-q.z * 0.15) * w, w);
 
   float vis = smoothstep(0.0, 0.18, organG);
@@ -405,10 +456,9 @@ void main() {
 
 const FS = `
 precision mediump float;
-uniform int uMode; // 0 = line, 1 = crisp velvet petal/leaf point, 2 = glowing dewdrop & bokeh orb
+uniform int uMode;
 varying vec4 vC;
 varying float vSparkle;
-
 void main() {
   if (vC.a <= 0.004) discard;
   if (uMode == 0) {
@@ -420,7 +470,6 @@ void main() {
       float edge = 1.0 - smoothstep(0.65, 1.0, d);
       gl_FragColor = vec4(vC.rgb * (0.88 + 0.12 * edge), vC.a);
     } else {
-      // Bright specular core + soft radial bokeh halo for dewdrops & light motes
       float core = exp(-d * d * 7.5);
       float halo = exp(-d * d * 2.2) * (1.0 - d);
       float glow = (core * 1.1 + halo * 0.55) * vSparkle;
@@ -448,18 +497,7 @@ function buildProgram(vSrc, fSrc) {
   return p;
 }
 
-const bgProg = buildProgram(BG_VS, BG_FS);
-const bgQuadLoc = gl.getAttribLocation(bgProg, 'aQuad');
-const bgUGrowT = gl.getUniformLocation(bgProg, 'uGrowT');
-const bgVBO = gl.createBuffer();
-gl.bindBuffer(gl.ARRAY_BUFFER, bgVBO);
-gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-
-const prog = buildProgram(VS, FS);
-const loc = {};
-for (const n of ['aPos', 'aCol', 'aVec', 'aOrigin', 'aSF', 'aGrow']) loc[n] = gl.getAttribLocation(prog, n);
-const U = {};
-for (const n of ['uR', 'uT', 'uGrowT', 'uF', 'uAsp', 'uPs', 'uAlpha', 'uPassMode', 'uRoot', 'uMode']) U[n] = gl.getUniformLocation(prog, n);
+let bgProg, bgQuadLoc, bgUGrowT, bgVBO, prog, loc = {}, U = {}, B = {};
 
 function createVBO(stream) {
   const b = gl.createBuffer();
@@ -467,11 +505,35 @@ function createVBO(stream) {
   gl.bufferData(gl.ARRAY_BUFFER, stream.slice(), gl.STATIC_DRAW);
   return { b, n: stream.count };
 }
-const B = {
-  solid: createVBO(SOLID_PTS),
-  dew:   createVBO(DEW_PTS),
-  lines: createVBO(LINES),
-};
+
+function uploadBuffers() {
+  if (B.solid) gl.deleteBuffer(B.solid.b);
+  if (B.dew) gl.deleteBuffer(B.dew.b);
+  if (B.lines) gl.deleteBuffer(B.lines.b);
+  B = {
+    solid: createVBO(SOLID_PTS),
+    dew:   createVBO(DEW_PTS),
+    lines: createVBO(LINES),
+  };
+}
+
+function initGL() {
+  bgProg = buildProgram(BG_VS, BG_FS);
+  bgQuadLoc = gl.getAttribLocation(bgProg, 'aQuad');
+  bgUGrowT = gl.getUniformLocation(bgProg, 'uGrowT');
+  bgVBO = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, bgVBO);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+  prog = buildProgram(VS, FS);
+  loc = {};
+  for (const n of ['aPos', 'aCol', 'aVec', 'aOrigin', 'aSF', 'aGrow']) loc[n] = gl.getAttribLocation(prog, n);
+  U = {};
+  for (const n of ['uR', 'uT', 'uGrowT', 'uF', 'uAsp', 'uPs', 'uAlpha', 'uGust', 'uZoom', 'uRoot', 'uMode']) U[n] = gl.getUniformLocation(prog, n);
+
+  buildScene();
+  uploadBuffers();
+}
 
 function bindStream(o) {
   gl.bindBuffer(gl.ARRAY_BUFFER, o.b);
@@ -493,27 +555,95 @@ function resize() {
 }
 addEventListener('resize', resize);
 resize();
+initGL();
 
-let paused = false, t = 0, growAge = 0, last = performance.now();
+// Orbit, zoom & wind gust state
+let yaw = 0, pitch = 0, zoom = 1.0, gust = 0;
+let dragging = false, moved = false, lastX = 0, lastY = 0;
+
+cv.addEventListener('pointerdown', e => {
+  dragging = true;
+  moved = false;
+  lastX = e.clientX;
+  lastY = e.clientY;
+  cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const dx = e.clientX - lastX;
+  const dy = e.clientY - lastY;
+  if (Math.hypot(dx, dy) > 2) moved = true;
+  yaw += dx * 0.006;
+  pitch = clamp(pitch + dy * 0.005, -0.65, 0.65);
+  lastX = e.clientX;
+  lastY = e.clientY;
+});
+cv.addEventListener('pointerup', e => {
+  dragging = false;
+  if (!moved) gust = 1.0; // tap/click triggers breeze gust
+});
+cv.addEventListener('dblclick', () => { yaw = 0; pitch = 0; zoom = 1.0; });
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  zoom = clamp(zoom * Math.exp(-e.deltaY * 0.0012), 0.65, 2.2);
+}, { passive: false });
+
+// Context loss recovery
+let lost = false;
+cv.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; });
+cv.addEventListener('webglcontextrestored', () => { lost = false; initGL(); resize(); });
+
+let paused = REDUCED_MOTION;
+let t = 0;
 const GROW_DURATION = 8.0;
+let growAge = (START_GROWN || REDUCED_MOTION) ? GROW_DURATION : 0;
+let last = performance.now();
+
+function updateHUD() {
+  document.getElementById('btn-pause').textContent = paused ? 'Play (Space)' : 'Pause (Space)';
+  document.querySelectorAll('[data-palette]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.palette === currentPalette);
+  });
+}
+
+function setPalette(name) {
+  if (!PALETTES[name] || name === currentPalette) return;
+  currentPalette = name;
+  buildScene();
+  uploadBuffers();
+  updateHUD();
+}
+
+const hudToggle = document.getElementById('hud-toggle');
+const hudPanel = document.getElementById('hud-panel');
+hudToggle.addEventListener('click', () => {
+  const open = hudPanel.classList.toggle('open');
+  hudToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+});
+document.getElementById('btn-regrow').addEventListener('click', () => { growAge = 0; paused = false; updateHUD(); });
+document.getElementById('btn-pause').addEventListener('click', () => { paused = !paused; updateHUD(); });
+document.getElementById('btn-save').addEventListener('click', () => {
+  drawFrame();
+  const a = document.createElement('a');
+  a.download = `dewlit-rose-${currentPalette}-${INITIAL_SEED}.png`;
+  a.href = cv.toDataURL('image/png');
+  a.click();
+});
+document.querySelectorAll('[data-palette]').forEach(btn => {
+  btn.addEventListener('click', () => setPalette(btn.dataset.palette));
+});
+updateHUD();
 
 addEventListener('keydown', e => {
-  if (e.key === ' ') { paused = !paused; e.preventDefault(); }
-  if (e.key === 'r' || e.key === 'R') { growAge = 0; }
+  if (e.key === ' ') { paused = !paused; updateHUD(); e.preventDefault(); }
+  if (e.key === 'r' || e.key === 'R') { growAge = 0; paused = false; updateHUD(); }
 });
-setTimeout(() => { document.getElementById('hint').style.opacity = '0'; }, 6000);
+setTimeout(() => { document.getElementById('hint').style.opacity = '0'; }, 6500);
 
-function frameLoop(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
-  last = now;
-  if (!paused) {
-    t += dt;
-    growAge = Math.min(GROW_DURATION, growAge + dt);
-  }
-
+function drawFrame() {
   const growT = growAge / GROW_DURATION;
-  const ay = Math.sin(t * 0.19) * 0.11;
-  const ax = Math.sin(t * 0.15 + 0.7) * 0.04;
+  const ay = yaw + Math.sin(t * 0.19) * 0.11;
+  const ax = pitch + Math.sin(t * 0.15 + 0.7) * 0.04;
   const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
   const R = [cy, sx * sy, -cx * sy, 0, cx, sx, sy, -sx * cy, cx * cy];
   const asp = cv.width / cv.height;
@@ -522,7 +652,6 @@ function frameLoop(now) {
   gl.clearColor(0.01, 0.02, 0.015, 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-  // 1. Midnight garden vignette backdrop
   gl.disable(gl.DEPTH_TEST);
   gl.disable(gl.BLEND);
   gl.useProgram(bgProg);
@@ -532,17 +661,17 @@ function frameLoop(now) {
   gl.uniform1f(bgUGrowT, growT);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-  // Setup foreground shader
   gl.useProgram(prog);
   const basePs = Math.max(1.9, Math.min(cv.height, cv.width * 1.1) / 900 * 2.8);
   gl.uniformMatrix3fv(U.uR, false, R);
   gl.uniform1f(U.uT, t);
   gl.uniform1f(U.uGrowT, growT);
+  gl.uniform1f(U.uGust, gust);
+  gl.uniform1f(U.uZoom, zoom);
   gl.uniform3fv(U.uRoot, ROOT);
   gl.uniform1f(U.uAsp, asp);
   gl.uniform1f(U.uF, Math.min(5.6 / 1.9, 5.6 * asp / 1.9));
 
-  // 2. Opaque crimson rose petals, glossy leaves & stems
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
   gl.depthMask(true);
@@ -553,7 +682,6 @@ function frameLoop(now) {
   bindStream(B.solid);
   gl.drawArrays(gl.POINTS, 0, B.solid.n);
 
-  // 3. Leaf midrib lines & rose thorns
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.depthMask(false);
@@ -562,14 +690,25 @@ function frameLoop(now) {
   bindStream(B.lines);
   gl.drawArrays(gl.LINES, 0, B.lines.n);
 
-  // 4. Additive glistening dew droplets & floating firefly bokeh motes
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
   gl.uniform1i(U.uMode, 2);
   gl.uniform1f(U.uAlpha, 0.92);
   gl.uniform1f(U.uPs, Math.min(maxPtSize, basePs * 2.2 * (isMobile ? 1.25 : 1.0)));
   bindStream(B.dew);
   gl.drawArrays(gl.POINTS, 0, B.dew.n);
+}
 
+function frameLoop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!lost) {
+    if (!paused) {
+      t += dt;
+      growAge = Math.min(GROW_DURATION, growAge + dt);
+    }
+    gust = Math.max(0, gust - dt * 1.15);
+    drawFrame();
+  }
   requestAnimationFrame(frameLoop);
 }
 requestAnimationFrame(frameLoop);
